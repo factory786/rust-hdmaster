@@ -151,10 +151,13 @@ encryption.
 
 ### Current access mode
 
-The current FUSE implementation is read-only. Do not make it writable or
-silently change write behavior as part of an unrelated task. Write
-requests should continue to be rejected unless writable support is
-explicitly requested and designed.
+The backing is writable: ordinary backing files and directories can be
+created, written, truncated, renamed, have their attributes changed, and
+be removed. The virtual files `key` and `pub` are the exception. They are
+generated output, not backing entries, so every mutation of those names
+must be rejected with `EROFS`. Do not make the virtual files writable or
+silently ignore writes to them. If write behavior for virtual files is
+ever changed, design it explicitly and document it.
 
 ### Backing-store and self-mounting
 

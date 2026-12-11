@@ -138,67 +138,126 @@ where
         )))
     }
 
-    async fn rename_child(
-        &self,
-        _oldname: &PathComponent,
-        _newname: &PathComponent,
-    ) -> FsResult<()> {
-        Err(read_only_error())
+    async fn rename_child(&self, oldname: &PathComponent, newname: &PathComponent) -> FsResult<()> {
+        if self.overlay.is_virtual_child(&self.path, oldname)
+            || self.overlay.is_virtual_child(&self.path, newname)
+        {
+            return Err(read_only_error());
+        }
+        self.inner.rename_child(oldname, newname).await
     }
 
     async fn move_child_to(
         &self,
-        _oldname: &PathComponent,
+        oldname: &PathComponent,
         newparent: AsyncDropGuard<Self>,
-        _newname: &PathComponent,
+        newname: &PathComponent,
     ) -> FsResult<()> {
-        // The parent guard is owned by this call, so it must be dropped even
-        // though the operation is rejected.
-        newparent.async_drop().await?;
-        Err(read_only_error())
+        let old_is_virtual = self.overlay.is_virtual_child(&self.path, oldname);
+        let new_is_virtual = newparent.overlay.is_virtual_child(&newparent.path, newname);
+
+        if old_is_virtual || new_is_virtual {
+            // The parent guard is owned by this call, so it must be dropped even
+            // though the operation is rejected.
+            newparent.async_drop().await?;
+            return Err(read_only_error());
+        }
+
+        let HdDir { inner, .. } = newparent.unsafe_into_inner_dont_drop();
+        self.inner.move_child_to(oldname, inner, newname).await
     }
 
     async fn create_child_dir(
         &self,
-        _name: &PathComponent,
-        _mode: Mode,
-        _uid: Uid,
-        _gid: Gid,
+        name: &PathComponent,
+        mode: Mode,
+        uid: Uid,
+        gid: Gid,
     ) -> FsResult<(NodeAttrs, AsyncDropGuard<HdDir<'_, B, G, P>>)> {
-        Err(read_only_error())
+        if self.overlay.is_virtual_child(&self.path, name) {
+            return Err(read_only_error());
+        }
+
+        let (attrs, inner) = self.inner.create_child_dir(name, mode, uid, gid).await?;
+        Ok((
+            attrs,
+            HdDir::new(
+                inner,
+                self.path.clone().push(name),
+                Arc::clone(&self.overlay),
+            ),
+        ))
     }
 
-    async fn remove_child_dir(&self, _name: &PathComponent) -> FsResult<()> {
-        Err(read_only_error())
+    async fn remove_child_dir(&self, name: &PathComponent) -> FsResult<()> {
+        if self.overlay.is_virtual_child(&self.path, name) {
+            return Err(read_only_error());
+        }
+        self.inner.remove_child_dir(name).await
     }
 
     async fn create_child_symlink(
         &self,
-        _name: &PathComponent,
-        _target: &str,
-        _uid: Uid,
-        _gid: Gid,
+        name: &PathComponent,
+        target: &str,
+        uid: Uid,
+        gid: Gid,
     ) -> FsResult<(NodeAttrs, AsyncDropGuard<HdSymlink<'_, B, G, P>>)> {
-        Err(read_only_error())
+        if self.overlay.is_virtual_child(&self.path, name) {
+            return Err(read_only_error());
+        }
+
+        let (attrs, inner) = self
+            .inner
+            .create_child_symlink(name, target, uid, gid)
+            .await?;
+        Ok((
+            attrs,
+            HdSymlink::new(
+                inner,
+                self.path.clone().push(name),
+                Arc::clone(&self.overlay),
+            ),
+        ))
     }
 
-    async fn remove_child_file_or_symlink(&self, _name: &PathComponent) -> FsResult<()> {
-        Err(read_only_error())
+    async fn remove_child_file_or_symlink(&self, name: &PathComponent) -> FsResult<()> {
+        if self.overlay.is_virtual_child(&self.path, name) {
+            return Err(read_only_error());
+        }
+        self.inner.remove_child_file_or_symlink(name).await
     }
 
     async fn create_and_open_file(
         &self,
-        _name: &PathComponent,
-        _mode: Mode,
-        _uid: Uid,
-        _gid: Gid,
-        _flags: OpenInFlags,
+        name: &PathComponent,
+        mode: Mode,
+        uid: Uid,
+        gid: Gid,
+        flags: OpenInFlags,
     ) -> FsResult<(
         NodeAttrs,
         AsyncDropGuard<HdNode<B, G, P>>,
         AsyncDropGuard<HdOpenFile<B, G, P>>,
     )> {
-        Err(read_only_error())
+        if self.overlay.is_virtual_child(&self.path, name) {
+            return Err(read_only_error());
+        }
+
+        let (attrs, node, open) = self
+            .inner
+            .create_and_open_file(name, mode, uid, gid, flags)
+            .await?;
+
+        Ok((
+            attrs,
+            AsyncDropGuard::new(HdNode::backed(
+                node,
+                self.path.clone().push(name),
+                Arc::clone(&self.overlay),
+            )),
+            HdOpenFile::backed(open),
+        ))
     }
 
     async fn fsync(&self, datasync: bool) -> FsResult<()> {

@@ -43,8 +43,10 @@ pub struct CryfsVault {
     pub local_state_dir: PathBuf,
 }
 
-/// Opens `vault` read-only and serves it at `mountpoint` with the HDMaster
-/// overlay.
+/// Opens `vault` and serves it at `mountpoint` with the HDMaster overlay.
+///
+/// The vault configuration is loaded read-only; the block store itself stays
+/// writable so ordinary backing mutations can be forwarded.
 pub async fn mount<G, P>(
     vault: CryfsVault,
     mountpoint: &Path,
@@ -58,8 +60,8 @@ where
 {
     let local_state_dir = LocalStateDir::new(vault.local_state_dir.clone());
 
-    // Read-only access means the config file is never rewritten; the vault
-    // itself is only written to if the user later gets write support.
+    // Only the configuration file is loaded read-only; the block store below
+    // is writable so the overlay can forward backing mutations.
     let loaded = load_readonly(
         vault.vaultdir.join(CONFIG_FILE),
         &InteractivePasswordProvider,

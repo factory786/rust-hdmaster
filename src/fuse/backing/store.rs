@@ -7,6 +7,7 @@ use std::{
         io::{AsRawFd, FromRawFd},
     },
     path::{Component, Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 /// Access to the backing directory through a single open descriptor.
@@ -101,6 +102,103 @@ impl BackingStore {
         data.truncate(n);
 
         Ok(data)
+    }
+
+    /// Open an existing entry relative to the backing root.
+    pub fn open_file(&self, path: &Path, access: libc::c_int) -> io::Result<File> {
+        self.open_at(path, access | libc::O_CLOEXEC, 0)
+    }
+
+    /// Create or open an entry for writing and apply `mode` exactly.
+    pub fn create_open(&self, path: &Path, mode: u32, access: libc::c_int) -> io::Result<File> {
+        let file = self.open_at(
+            path,
+            access | libc::O_CREAT | libc::O_CLOEXEC,
+            mode as libc::mode_t,
+        )?;
+
+        set_mode(&file, mode)?;
+
+        Ok(file)
+    }
+
+    /// Apply the subset of attributes that can be changed on an existing entry.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_attrs(
+        &self,
+        path: &Path,
+        mode: Option<u32>,
+        uid: Option<u32>,
+        gid: Option<u32>,
+        size: Option<u64>,
+        atime: Option<SystemTime>,
+        mtime: Option<SystemTime>,
+    ) -> io::Result<Metadata> {
+        let relative = relative_path(path)?;
+
+        if let Some(size) = size {
+            let file =
+                self.open_at(path, libc::O_WRONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC, 0)?;
+            cvt(unsafe { libc::ftruncate(file.as_raw_fd(), size as libc::off_t) })?;
+        }
+
+        let root_fd = self.root_fd.as_raw_fd();
+
+        if let Some(mode) = mode {
+            cvt(unsafe {
+                libc::fchmodat(
+                    root_fd,
+                    relative.as_ptr(),
+                    (mode & 0o7777) as libc::mode_t,
+                    0,
+                )
+            })?;
+        }
+        if uid.is_some() || gid.is_some() {
+            let uid = uid.map_or(!0, |uid| uid as libc::uid_t);
+            let gid = gid.map_or(!0, |gid| gid as libc::gid_t);
+            cvt(unsafe {
+                libc::fchownat(
+                    root_fd,
+                    relative.as_ptr(),
+                    uid,
+                    gid,
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            })?;
+        }
+        if atime.is_some() || mtime.is_some() {
+            let times = [
+                system_time_to_timespec(atime),
+                system_time_to_timespec(mtime),
+            ];
+            cvt(unsafe {
+                libc::utimensat(
+                    root_fd,
+                    relative.as_ptr(),
+                    times.as_ptr(),
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            })?;
+        }
+
+        self.symlink_metadata(path)
+    }
+
+    pub fn symlink(&self, path: &Path, target: &str) -> io::Result<()> {
+        let relative = relative_path(path)?;
+        let target = CString::new(target)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "target contains NUL byte"))?;
+
+        let result = unsafe {
+            libc::symlinkat(target.as_ptr(), self.root_fd.as_raw_fd(), relative.as_ptr())
+        };
+
+        if result != 0 {
+            return Err(io::Error::last_os_error());
+        }
+
+        Ok(())
     }
 
     pub fn statvfs(&self) -> io::Result<libc::statvfs> {
@@ -275,6 +373,27 @@ impl BackingStore {
         entries.sort_by(|a, b| a.0.cmp(&b.0));
 
         Ok(entries)
+    }
+}
+
+fn cvt(result: libc::c_int) -> io::Result<()> {
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+fn system_time_to_timespec(time: Option<SystemTime>) -> libc::timespec {
+    match time.and_then(|time| time.duration_since(UNIX_EPOCH).ok()) {
+        Some(duration) => libc::timespec {
+            tv_sec: duration.as_secs() as libc::time_t,
+            tv_nsec: duration.subsec_nanos() as libc::c_long,
+        },
+        None => libc::timespec {
+            tv_sec: 0,
+            tv_nsec: libc::UTIME_OMIT,
+        },
     }
 }
 

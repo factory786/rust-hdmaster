@@ -67,6 +67,23 @@ where
         self.policy.expose(Path::new(dir.as_str()))
     }
 
+    /// Whether `name` in `dir` is a virtual file rather than a backed one.
+    fn is_virtual_child(
+        &self,
+        dir: &AbsolutePath,
+        name: &cryfs_utils::path::PathComponent,
+    ) -> bool {
+        self.exposes(dir) && VirtualFile::is_name(name.as_ref())
+    }
+
+    /// Whether the final component of `path` is a virtual file.
+    fn is_virtual_path(&self, path: &AbsolutePath) -> bool {
+        match path.split_last() {
+            Some((parent, name)) => self.is_virtual_child(parent, name),
+            None => false,
+        }
+    }
+
     fn content(&self, dir: &AbsolutePath, file: VirtualFile) -> Arc<VirtualContent> {
         Arc::new(VirtualContent::new(
             self.generator.generate(Path::new(dir.as_str()), file),
@@ -154,6 +171,9 @@ where
     }
 
     async fn rename(&self, from: &AbsolutePath, to: &AbsolutePath) -> FsResult<()> {
+        if self.overlay.is_virtual_path(from) || self.overlay.is_virtual_path(to) {
+            return Err(read_only_error());
+        }
         self.inner.rename(from, to).await
     }
 

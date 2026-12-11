@@ -102,9 +102,13 @@ virtual files in every directory. It can later be replaced with a
 path-aware policy that determines which directories represent valid
 generation contexts.
 
-The current FUSE implementation is read-only. It supports listing and
-reading backing content and virtual output; filesystem mutations are not
-currently part of the mounted interface.
+The FUSE implementation passes ordinary backing-file and directory
+mutations through to the backing store. Creating, writing, truncating,
+renaming, changing attributes, and removing backed entries work for both
+the plain and CryFS backings. The virtual files `key` and `pub` remain
+read-only: attempts to create, write, truncate, rename, or remove them
+fail with `EROFS`, so generated output can never be overwritten or
+silently replaced.
 
 ## Backing modes
 
@@ -170,11 +174,13 @@ itself.
 ## Status and limitations
 
 This document describes the architecture and current direction. The
-source tree currently contains elliptic-curve providers, a read-only FUSE
+source tree currently contains elliptic-curve providers, a writable FUSE
 implementation with plain and CryFS backings, and a placeholder virtual
-file generator. RSA providers, additional serializers, real path-driven
-generation, write support, and CryFS vault creation should be treated as
-future work unless implemented in the relevant modules. Self-mounting
+file generator. The virtual files `key` and `pub` stay read-only while
+ordinary backing entries can be created, written, renamed, and removed.
+RSA providers, additional serializers, real path-driven generation, and
+CryFS vault creation should be treated as future work unless implemented
+in the relevant modules. Self-mounting
 (`--source DIR --mountpoint DIR`) is implemented for the plain backing;
 for CryFS it is rejected.
 

@@ -92,15 +92,22 @@ where
 
     async fn setattr(
         &self,
-        _mode: Option<Mode>,
-        _uid: Option<Uid>,
-        _gid: Option<Gid>,
-        _size: Option<NumBytes>,
-        _atime: Option<SystemTime>,
-        _mtime: Option<SystemTime>,
-        _ctime: Option<SystemTime>,
+        mode: Option<Mode>,
+        uid: Option<Uid>,
+        gid: Option<Gid>,
+        size: Option<NumBytes>,
+        atime: Option<SystemTime>,
+        mtime: Option<SystemTime>,
+        ctime: Option<SystemTime>,
     ) -> FsResult<NodeAttrs> {
-        Err(read_only_error())
+        match self {
+            Self::Backed(inner) => {
+                inner
+                    .setattr(mode, uid, gid, size, atime, mtime, ctime)
+                    .await
+            }
+            Self::Virtual { .. } => Err(read_only_error()),
+        }
     }
 
     async fn read(&self, offset: NumBytes, size: NumBytes) -> FsResult<Data> {
@@ -114,8 +121,11 @@ where
         }
     }
 
-    async fn write(&self, _offset: NumBytes, _data: Data) -> FsResult<()> {
-        Err(read_only_error())
+    async fn write(&self, offset: NumBytes, data: Data) -> FsResult<()> {
+        match self {
+            Self::Backed(inner) => inner.write(offset, data).await,
+            Self::Virtual { .. } => Err(read_only_error()),
+        }
     }
 
     async fn flush(&self) -> FsResult<()> {

@@ -1,4 +1,4 @@
-//! FUSE subsystem: a read-only mount that exposes a backing filesystem plus
+//! FUSE subsystem: a writable mount that exposes a backing filesystem plus
 //! the generated virtual files `key` and `pub`.
 //!
 //! Layers:
@@ -37,15 +37,17 @@ pub(crate) fn mount_config(source: &Path) -> Config {
         // into the filesystem for every access.
         MountOption::DefaultPermissions,
         MountOption::NoAtime,
-        // This milestone is read-only.
-        MountOption::RO,
     ];
     // Never widen access beyond the mounting user.
     config.acl = SessionACL::Owner;
     config
 }
 
-/// Error for every mutating operation: the mount is read-only.
+/// Error for mutating the generated virtual files.
+///
+/// The backing is writable, but `key` and `pub` are generated output. They are
+/// read-only so a write can never be mistaken for a change to the generated
+/// content.
 pub(crate) fn read_only_error() -> FsError {
     FsError::Custom {
         error_code: libc::EROFS,

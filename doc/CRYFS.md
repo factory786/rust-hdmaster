@@ -120,19 +120,22 @@ The plain backing has no such restriction; see
 
 ## Mount options
 
-Both backings mount with `-o ro`, `-o default_permissions`,
-`-o noatime`, subtype `hdmaster`, and `SessionACL::Owner`. The mount is
-never widened to `allow_other`/`allow_root`.
+Both backings mount with `-o default_permissions`, `-o noatime`, subtype
+`hdmaster`, and `SessionACL::Owner`. The mount is never widened to
+`allow_other`/`allow_root`.
 
 ## Status
 
 Implemented and covered by tests:
 
--   the overlay device, virtual files, policy, and read paths, driven
-    directly through the `rustfs` object API (`tests/overlay.rs`);
--   the plain backing;
+-   the overlay device, virtual files, policy, and read/write paths,
+    driven directly through the `rustfs` object API (`tests/overlay.rs`);
+-   the plain backing, including writes and attribute changes;
 -   CLI selection, validation, and both mount paths (type-checked
     against the real `RustfsFuserBackend` bounds).
+
+The virtual files `key` and `pub` are read-only in both backing modes.
+Every mutation of those names is rejected with `EROFS`.
 
 Not verified in this environment:
 
@@ -141,7 +144,6 @@ Not verified in this environment:
 
 Not implemented:
 
--   write support (the mount is read-only for both backings);
 -   creating a new vault (`CryDevice::create_new_filesystem`);
 -   any non-interactive password handling.
 

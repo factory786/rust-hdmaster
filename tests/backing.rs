@@ -1,3 +1,4 @@
+use std::os::unix::fs::MetadataExt;
 use std::{fs, path::Path};
 
 use rust_hdmaster::fuse::BackingStore;
@@ -99,4 +100,60 @@ fn paths_cannot_escape_root() {
 
     assert!(store.metadata(Path::new("/../root")).is_err());
     assert!(store.read_range(Path::new("/../root"), 0, 1).is_err());
+}
+
+#[test]
+fn set_attrs_truncates_and_changes_mode() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+
+    fs::create_dir(&root).unwrap();
+
+    let store = BackingStore::new(&root).unwrap();
+
+    store.create(Path::new("/f"), 0o644).unwrap();
+    store.write(Path::new("/f"), 0, b"abcdef").unwrap();
+
+    let metadata = store
+        .set_attrs(
+            Path::new("/f"),
+            Some(0o600),
+            None,
+            None,
+            Some(2),
+            None,
+            None,
+        )
+        .unwrap();
+
+    assert_eq!(metadata.len(), 2);
+    assert_eq!(metadata.mode() & 0o777, 0o600);
+    assert_eq!(store.read_range(Path::new("/f"), 0, 16).unwrap(), b"ab");
+}
+
+#[test]
+fn create_open_and_symlink_are_relative_to_root() {
+    use std::io::Write as _;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+
+    fs::create_dir(&root).unwrap();
+
+    let store = BackingStore::new(&root).unwrap();
+
+    let mut file = store
+        .create_open(Path::new("/f"), 0o640, libc::O_WRONLY)
+        .unwrap();
+    file.write_all(b"data").unwrap();
+    drop(file);
+
+    assert_eq!(store.read_range(Path::new("/f"), 0, 16).unwrap(), b"data");
+    assert_eq!(
+        store.metadata(Path::new("/f")).unwrap().mode() & 0o777,
+        0o640
+    );
+
+    store.symlink(Path::new("/l"), "f").unwrap();
+    assert_eq!(store.read_link(Path::new("/l")).unwrap(), Path::new("f"));
 }

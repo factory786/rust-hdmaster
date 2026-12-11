@@ -263,12 +263,18 @@ delegate unchanged, so a backing file named `key` stays visible.
 
 ### Current behavior
 
-The current FUSE implementation is read-only: it lists and reads backing
-files and virtual output, while write operations are rejected. Helper
-methods in the backing layer do not imply that writable FUSE operations
-are currently supported. Both backings mount with `-o ro` and with
+The FUSE implementation forwards ordinary backing mutations, so backed
+files and directories can be created, written, truncated, renamed,
+chmod/chown-ed, and removed. Both backings mount with
 `default_permissions`; the mount is never widened with
 `allow_other`/`allow_root`.
+
+The virtual files are the exception. `key` and `pub` are generated
+output, not backing files, so every mutation of those names is rejected
+with `EROFS`: opening for write, writing, truncating or otherwise changing
+attributes, creating, renaming, moving, and removing. The overlay checks
+the virtual name before delegating, which also prevents a backing entry
+from being created under a name that the virtual file would hide.
 
 The CryFS backing is opened in process: HDMaster builds CryFS's own
 encrypted block store stack and loads a `CryDevice` from the vault
@@ -422,7 +428,7 @@ The architecture can grow to support:
 -   configurable seed sources and generation contexts;
 -   optional caching with explicit secret-lifetime rules;
 -   self-mounting after descriptor-relative backing access is complete;
--   writable backing passthrough, if deliberately designed and secured.
+-   finer-grained write policies for backing content.
 
 ## 11. Guiding principles
 
